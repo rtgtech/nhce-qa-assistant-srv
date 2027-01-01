@@ -1,6 +1,0 @@
-2026-12-31 18:12:38,686 INFO session=d3680e7a-be10-4499-add2-1b6dddd94cca started
-2026-12-31 18:12:42,507 INFO session=d3680e7a-be10-4499-add2-1b6dddd94cca request=15df4d4b history=0 hits=[(2, 0.237), (4, 0.155), (3, 0.139)]
-2026-12-31 18:13:19,128 INFO session=d3680e7a-be10-4499-add2-1b6dddd94cca request=15df4d4b latency_s=36.64
-2026-12-31 18:13:50,208 INFO session=d3680e7a-be10-4499-add2-1b6dddd94cca request=db1f4de8 history=1 hits=[(0, 0.301), (4, 0.267), (3, 0.264)]
-2026-12-31 18:14:05,117 INFO session=d3680e7a-be10-4499-add2-1b6dddd94cca request=db1f4de8 latency_s=14.92
-2026-12-31 18:14:23,842 INFO session=d3680e7a-be10-4499-add2-1b6dddd94cca ended
