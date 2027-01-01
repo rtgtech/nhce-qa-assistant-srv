@@ -4,13 +4,18 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from contextlib import closing
 
 import ollama
 from sentence_transformers import SentenceTransformer
 
 from session import Session
-
 from live_index import LiveIndex
+
+from dotenv import load_dotenv
+load_dotenv()
+
+from llm import create_generator
 
 BASE = Path(__file__).parent
 MODEL = "qwen3:4b"
@@ -31,8 +36,9 @@ log = logging.getLogger("rag")
 
 
 class Assistant:
-    def __init__(self, index):
+    def __init__(self, index, generator):
         self.index = index
+        self.generator = generator
 
     def answer(self, session, question):
         request_id = uuid.uuid4().hex[:8]
@@ -45,16 +51,10 @@ class Assistant:
         log.info("session=%s request=%s history=%d hits=%s", session.id, request_id,
                  len(history), [(i, round(s, 3)) for i,_, s in hits])
 
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-        for old_question, old_answer in history:
-            messages.append({"role": "user", "content": old_question})
-            messages.append({"role": "assistant", "content": old_answer})
-        context = "\n\n".join(text for _ ,text, _ in hits)
-        messages.append({"role": "user",
-                         "content": f"Context:\n{context}\n\nQuestion: {question}"})
 
-        reply = ollama.chat(model=MODEL, messages=messages, options={"num_ctx": NUM_CTX})
-        text = reply["message"]["content"]
+        context = "\n\n".join(text for _ ,text, _ in hits)
+        prompt = f"Context:\n{context}\n\nQuestion: {question}"
+        text = self.generator.generate(SYSTEM_PROMPT, history, prompt)
 
         # Saved only after success, so a failed call leaves no half turn behind.
         session.add_turn(question, text)
@@ -62,21 +62,17 @@ class Assistant:
                  time.perf_counter() - start)
         return text
 
-
-def main():
-    logging.basicConfig(filename=BASE / "rag.log", level=logging.WARNING,
-                        format="%(asctime)s %(levelname)s %(message)s")
-    log.setLevel(logging.INFO)
+def run(generator) :
     t0 = time.perf_counter()
     embedder = SentenceTransformer(EMBEDDING_MODEL)
     t1 = time.perf_counter()
     index = LiveIndex(BASE / "context.txt", 
-                      embedder, 
-                      EMBEDDING_MODEL, 
-                      BASE / "index.npz")
+                        embedder, 
+                        EMBEDDING_MODEL, 
+                        BASE / "index.npz")
     log.info("startup model_load_s=%.2f index_s=%.2f",
-         t1 - t0, time.perf_counter() - t1)
-    assistant = Assistant(index)
+            t1 - t0, time.perf_counter() - t1)
+    assistant = Assistant(index,generator)
     session = Session(HISTORY_TURNS)
     log.info("session=%s started", session.id)
     print("Ask me about the college. Type 'exit' or press Ctrl+C to quit.")
@@ -86,6 +82,20 @@ def main():
         print()
     finally:
         log.info("session=%s ended", session.id)
+
+def main():
+    logging.basicConfig(filename=BASE / "rag.log", level=logging.WARNING,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    log.setLevel(logging.INFO)
+
+    try:
+        generator = create_generator()
+    except ValueError as error:
+        sys.exit(f"Error creating a generator: {error}")
+
+    with closing(generator):
+        run(generator)
+    
 
 
 def chat(assistant, session):
