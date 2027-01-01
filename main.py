@@ -10,8 +10,11 @@ from sentence_transformers import SentenceTransformer
 
 from session import Session
 
+from live_index import LiveIndex
+
 BASE = Path(__file__).parent
 MODEL = "qwen3:4b"
+EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 TOP_K = 3
 HISTORY_TURNS = 4
 MAX_QUESTION_CHARS = 2000
@@ -28,15 +31,8 @@ log = logging.getLogger("rag")
 
 
 class Assistant:
-    def __init__(self, chunks, embedder):
-        self.chunks = chunks
-        self.embedder = embedder
-        self.vectors = embedder.encode(chunks, normalize_embeddings=True)
-
-    def retrieve(self, query):
-        scores = self.vectors @ self.embedder.encode(query, normalize_embeddings=True)
-        best = scores.argsort()[::-1][:TOP_K]
-        return [(int(i), float(scores[i])) for i in best]
+    def __init__(self, index):
+        self.index = index
 
     def answer(self, session, question):
         request_id = uuid.uuid4().hex[:8]
@@ -45,15 +41,15 @@ class Assistant:
 
         # A follow-up like "what about its fees?" needs the previous question.
         query = f"{history[-1][0]}\n{question}" if history else question
-        hits = self.retrieve(query)
+        hits = self.index.search(query, TOP_K)
         log.info("session=%s request=%s history=%d hits=%s", session.id, request_id,
-                 len(history), [(i, round(s, 3)) for i, s in hits])
+                 len(history), [(i, round(s, 3)) for i,_, s in hits])
 
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
         for old_question, old_answer in history:
             messages.append({"role": "user", "content": old_question})
             messages.append({"role": "assistant", "content": old_answer})
-        context = "\n\n".join(self.chunks[i] for i, _ in hits)
+        context = "\n\n".join(text for _ ,text, _ in hits)
         messages.append({"role": "user",
                          "content": f"Context:\n{context}\n\nQuestion: {question}"})
 
@@ -67,21 +63,20 @@ class Assistant:
         return text
 
 
-def load_chunks(path):
-    parts = path.read_text(encoding="utf-8").split("\n\n")
-    chunks = [p.strip() for p in parts if p.strip()]
-    if not chunks:
-        raise ValueError(f"No content found in {path}")
-    return chunks
-
-
 def main():
     logging.basicConfig(filename=BASE / "rag.log", level=logging.WARNING,
                         format="%(asctime)s %(levelname)s %(message)s")
     log.setLevel(logging.INFO)
-
-    assistant = Assistant(load_chunks(BASE / "context.txt"),
-                          SentenceTransformer("all-MiniLM-L6-v2"))
+    t0 = time.perf_counter()
+    embedder = SentenceTransformer(EMBEDDING_MODEL)
+    t1 = time.perf_counter()
+    index = LiveIndex(BASE / "context.txt", 
+                      embedder, 
+                      EMBEDDING_MODEL, 
+                      BASE / "index.npz")
+    log.info("startup model_load_s=%.2f index_s=%.2f",
+         t1 - t0, time.perf_counter() - t1)
+    assistant = Assistant(index)
     session = Session(HISTORY_TURNS)
     log.info("session=%s started", session.id)
     print("Ask me about the college. Type 'exit' or press Ctrl+C to quit.")
