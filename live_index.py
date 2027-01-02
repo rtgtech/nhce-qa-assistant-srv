@@ -1,5 +1,6 @@
 """A search index that follows changes to its source file while the app runs."""
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ class LiveIndex:
         self.model_name = model_name  # vectors from different models can't be mixed
         self.cache_path = Path(cache_path)
         self._version = None
-        self._snapshot = None  # (ids, chunks, vectors), always replaced together
+        self._snapshot = None  # (ids, records, vectors), always replaced together
         self.refresh()
         if self._snapshot is None:
             raise RuntimeError(f"Could not build an index from {self.source}")
@@ -39,24 +40,28 @@ class LiveIndex:
         self._snapshot, self._version = snapshot, version
 
     def search(self, query, top_k):
-        """Return (chunk_id, chunk_text, score) tuples, best first."""
+        """Return (chunk_id, chunk_text, score, origins) tuples, best first."""
         self.refresh()
-        ids, chunks, vectors = self._snapshot
+        ids, records, vectors = self._snapshot
+        if not ids:
+            return []
         scores = vectors @ self.embedder.encode(query, normalize_embeddings=True)
         best = scores.argsort()[::-1][:top_k]
-        return [(ids[i][:8], chunks[i], float(scores[i])) for i in best]
+        return [(ids[i][:8], records[i]["text"], float(scores[i]), records[i]["origins"])
+                for i in best]
 
     def _build(self, text):
         # Keyed by content hash, so duplicates collapse and unchanged chunks are reused.
-        parts = (p.strip() for p in text.replace("\r\n", "\n").split("\n\n"))
-        by_id = {_digest(p): p for p in parts if p}
-        if not by_id:
-            raise ValueError("source has no content")
+        # Split on "\n" only: JSON strings may contain other Unicode line breaks.
+        records = (json.loads(line) for line in text.split("\n") if line.strip())
+        by_id = {_digest(r["text"]): r for r in records}
+        if not by_id:  # validly empty: serve nothing rather than stale data
+            return [], [], None
 
         cache = self._load_cache()
         new = [i for i in by_id if i not in cache]
         if new:
-            vectors = self.embedder.encode([by_id[i] for i in new],
+            vectors = self.embedder.encode([by_id[i]["text"] for i in new],
                                            normalize_embeddings=True)
             cache.update(zip(new, vectors))
 

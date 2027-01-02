@@ -68,6 +68,7 @@ class GeminiGenerator:
         return _require_text(interaction.output_text)
 
     def close(self):
+        print("closing gemini")
         self._client.close()
 
 
@@ -95,5 +96,4 @@ def create_generator(env=os.environ):
     api_key = env.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise ValueError("USE_GEMINI=TRUE requires GEMINI_API_KEY")
-    log.info("Using Gemini")
     return GeminiGenerator(env.get("GEMINI_MODEL", GEMINI_MODEL), api_key)
